@@ -167,15 +167,16 @@ class ExpenseRemoteDatasource {
 
   Future<void> updateExpense(Expense expense) async {
     await supabaseSafeCall(() async {
-      final payload = expense.toJson()
-        ..remove('id')
-        ..remove('created_at')
-        ..remove('updated_at');
-
-      // Set updated_at to now so DB records last modification time
-      payload['updated_at'] = DateTime.now().toIso8601String();
-
-      await _client.from('expenses').update(payload).eq('id', expense.id);
+      await _client.rpc(
+        'update_expense',
+        params: {
+          'p_expense_id': expense.id,
+          'p_expense_head_id': expense.expenseHeadId,
+          'p_amount': expense.amount,
+          'p_remarks': expense.remarks,
+          'p_date': expense.date.toIso8601String(),
+        },
+      );
     });
   }
 }

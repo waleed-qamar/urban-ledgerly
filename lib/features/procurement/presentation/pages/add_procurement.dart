@@ -40,6 +40,8 @@ class AddProcurementDialog extends ConsumerStatefulWidget {
 }
 
 class _AddProcurementDialogState extends ConsumerState<AddProcurementDialog> {
+  static const int _procurementExpenseHeadId = 31;
+
   final _formKey = GlobalKey<FormState>();
   final _notesController = TextEditingController();
 
@@ -87,6 +89,8 @@ class _AddProcurementDialogState extends ConsumerState<AddProcurementDialog> {
           ),
         );
       }
+    } else {
+      _selectedRentExpenseHeadId = _procurementExpenseHeadId;
     }
   }
 
@@ -635,21 +639,6 @@ class _AddProcurementDialogState extends ConsumerState<AddProcurementDialog> {
                                     style: const TextStyle(color: AppColors.errorText),
                                   ),
                                   data: (heads) {
-                                    // Auto-select first 'rent' head if none selected and there is a 'rent' head
-                                    if (_selectedRentExpenseHeadId == null && widget.procurementToEdit == null) {
-                                      final rentHead = heads.where((h) => h.name.toLowerCase().contains('rent')).firstOrNull;
-                                      if (rentHead != null) {
-                                        // Update state safely after build
-                                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                                          if (mounted && _selectedRentExpenseHeadId == null) {
-                                            setState(() {
-                                              _selectedRentExpenseHeadId = rentHead.id;
-                                            });
-                                          }
-                                        });
-                                      }
-                                    }
-
                                     return FormField<int>(
                                       initialValue: _selectedRentExpenseHeadId,
                                       builder: (fieldState) {
@@ -660,7 +649,7 @@ class _AddProcurementDialogState extends ConsumerState<AddProcurementDialog> {
                                         return SearchableDropdown<ExpenseHead>(
                                           items: heads,
                                           displayStringForOption: (h) => h.name,
-                                          labelText: 'Rent Expense Head (Optional)',
+                                          labelText: 'Procurement Expense Head (Optional)',
                                           errorText: fieldState.errorText,
                                           enabled: !_isSaving,
                                           initialText: selectedHead?.name,
@@ -822,29 +811,12 @@ class _ProcurementLineEditor extends StatefulWidget {
 }
 
 class _ProcurementLineEditorState extends State<_ProcurementLineEditor> {
-  // Controller to pre-fill the field when a material is already selected
-  late final TextEditingController _searchController;
-
-  @override
-  void initState() {
-    super.initState();
-    final preSelected = widget.line.rawMaterialId != null
-        ? widget.materials
-              .where((m) => m.id == widget.line.rawMaterialId)
-              .map((m) => m.name)
-              .firstOrNull
-        : null;
-    _searchController = TextEditingController(text: preSelected ?? '');
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
+    final selectedMaterial = widget.materials
+        .where((material) => material.id == widget.line.rawMaterialId)
+        .firstOrNull;
+
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -868,6 +840,7 @@ class _ProcurementLineEditorState extends State<_ProcurementLineEditor> {
                       labelText: 'Select Material',
                       errorText: fieldState.errorText,
                       enabled: widget.enabled,
+                      initialText: selectedMaterial?.name,
                       onSelected: (selected) {
                         widget.line.rawMaterialId = selected.id;
                         widget.line.price = selected.price;

@@ -379,10 +379,17 @@ class ReportsDashboardPage extends ConsumerWidget {
                             bgColor: const Color(0xFFE8F5E9),
                           ),
                           _buildSimpleRow(
-                            'Finish Product (+)',
+                            'Finish Product (× 1.6) (+)',
                             currencyFmt.format(close.finishProductOpening),
                             currencyFmt.format(close.finishProductClosing),
                             bgColor: const Color(0xFFE8F5E9),
+                          ),
+                          _buildSimpleRow(
+                            'Sale (+)',
+                            '-',
+                            currencyFmt.format(close.monthlySale),
+                            bgColor: const Color(0xFFE3F2FD),
+                            isBold: true,
                           ),
                           _buildSimpleRow(
                             'Recoverable (+)',

@@ -19,6 +19,8 @@ class MonthlyClosingModel {
   final double finishProductOpening;
   final double finishProductClosing;
 
+  final double monthlySale;
+
   final double recoverableOpening;
   final double recoverableClosing;
 
@@ -28,7 +30,7 @@ class MonthlyClosingModel {
   final double payablesOpening;
   final double payablesClosing;
 
-  // Balance = Raw + Finish + Recoverable + Cash - Payables
+  // Balance = Raw + Finish + Sale + Recoverable + Cash - Payables
   final double balanceOpening;
   final double balanceClosing;
 
@@ -48,6 +50,7 @@ class MonthlyClosingModel {
     required this.rawStockClosing,
     required this.finishProductOpening,
     required this.finishProductClosing,
+    required this.monthlySale,
     required this.recoverableOpening,
     required this.recoverableClosing,
     required this.cashInHandOpening,
@@ -69,6 +72,7 @@ class MonthlyClosingModel {
       rawStockClosing: 0.0,
       finishProductOpening: 0.0,
       finishProductClosing: 0.0,
+      monthlySale: 0.0,
       recoverableOpening: 0.0,
       recoverableClosing: 0.0,
       cashInHandOpening: 0.0,

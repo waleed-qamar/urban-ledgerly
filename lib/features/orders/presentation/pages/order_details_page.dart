@@ -12,6 +12,8 @@ import 'package:ledgerly/features/products/domain/entities/product_entity.dart';
 import 'package:ledgerly/features/products/domain/entities/product_set_entity.dart';
 import 'package:ledgerly/features/products/presentation/providers/product_providers.dart';
 import 'package:ledgerly/features/auth/presentation/provider/current_employee_provider.dart';
+import 'package:ledgerly/features/invoices/presentation/providers/invoice_providers.dart';
+import 'package:ledgerly/features/ledger/presentation/providers/ledger_providers.dart';
 import 'add_order_dialog.dart';
 
 // Available order statuses
@@ -119,6 +121,12 @@ class _OrderDetailsPageState extends ConsumerState<OrderDetailsPage> {
     try {
       await ref.read(deleteOrderProvider(_order.id!).future);
       ref.invalidate(getAllOrdersProvider);
+      ref.invalidate(getAllInvoicesProvider);
+      ref.invalidate(getAllEntriesProvider);
+      ref.invalidate(getEntriesByPartyProvider);
+      ref.invalidate(getBalanceProvider);
+      ref.invalidate(getAllClientsProvider);
+      ref.invalidate(getAllProductsProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(

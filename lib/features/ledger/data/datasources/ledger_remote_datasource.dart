@@ -51,20 +51,19 @@ class LedgerRemoteDatasource {
     required PartyType partyType,
     required int partyId,
   }) async {
-    try {
+    return supabaseSafeCall(() async {
       final response = await _client
           .from('ledger')
           .select()
           .eq('party_type', partyType.value)
           .eq('party_id', partyId)
-          .order('entry_date', ascending: true);
+          .order('entry_date', ascending: true)
+          .order('id', ascending: true);
 
       return response
           .map((json) => LedgerEntity.fromJson(_normalizeLedgerRow(json)))
           .toList();
-    } catch (e) {
-      return [];
-    }
+    });
   }
 
   Future<double> getBalance({

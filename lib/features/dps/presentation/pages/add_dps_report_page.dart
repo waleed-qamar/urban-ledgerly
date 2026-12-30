@@ -634,13 +634,27 @@ class _MachineActivityCard extends ConsumerWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'Damage',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.errorText,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Damage',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.errorText,
+                        ),
+                      ),
+                      Text(
+                        'Tracked separately — does not deduct from inventory',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: AppColors.textGrey,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+                const SizedBox(width: 8),
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     foregroundColor: AppColors.errorText,

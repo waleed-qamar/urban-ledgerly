@@ -44,6 +44,7 @@ class ReceiptRemoteDatasource {
         await _client
             .from('ledger')
             .update({'remarks': receipt.remarks!.trim()})
+            .eq('party_type', 'client')
             .inFilter('transaction_source', [
               'receipt',
               'receipt_allocation',
@@ -91,57 +92,13 @@ class ReceiptRemoteDatasource {
 
   Future<void> deleteReceipt(int id) async {
     await supabaseSafeCall(() async {
-      // 1. Delete associated ledger entries (removes all entries matching this receipt)
-      await _client
-          .from('ledger')
-          .delete()
-          .eq('party_type', 'client')
-          .inFilter('transaction_source', [
-            'receipt',
-            'receipt_allocation',
-            'receipt_advance',
-            'receipt_allocation_reversal',
-            'receipt_advance_reversal',
-          ])
-          .eq('reference_id', id.toString());
-
-      // 2. Delete associated account transactions (cash/bank ledger)
-      await _client
-          .from('account_transactions')
-          .delete()
-          .eq('reference_type', 'receipt')
-          .eq('reference_id', id);
-
-      // 3. Delete allocations for this receipt
-      await _client
-          .from('receipt_allocations')
-          .delete()
-          .eq('receipt_id', id);
-
-      // 4. Delete the receipt itself
-      await _client.from('receipts').delete().eq('id', id);
+      await _client.rpc('delete_receipt', params: {'p_receipt_id': id});
     });
   }
 
   Future<void> deleteDisbursement(int id) async {
     await supabaseSafeCall(() async {
-      // 1. Delete associated ledger entries (vendor party)
-      await _client
-          .from('ledger')
-          .delete()
-          .eq('party_type', 'vendor')
-          .eq('transaction_source', 'disbursement')
-          .eq('reference_id', id.toString());
-
-      // 2. Delete associated account transactions
-      await _client
-          .from('account_transactions')
-          .delete()
-          .eq('reference_type', 'disbursement')
-          .eq('reference_id', id);
-
-      // 3. Delete the disbursement itself
-      await _client.from('disbursements').delete().eq('id', id);
+      await _client.rpc('delete_disbursement', params: {'p_disbursement_id': id});
     });
   }
 
@@ -169,9 +126,7 @@ class ReceiptRemoteDatasource {
         updateData['total_amount'] = totalAmount;
       }
 
-      await _client.from('receipts').update(updateData).eq('id', id);
-
-      // Fetch existing ledger entries for this receipt
+      // Validate totalAmount cannot drop below existing allocations before mutating
       final existingLedger = await _client
           .from('ledger')
           .select('id, amount, transaction_source')
@@ -183,6 +138,20 @@ class ReceiptRemoteDatasource {
           ])
           .eq('reference_id', id.toString());
 
+      final ledgerRows = existingLedger as List;
+      if (totalAmount != null) {
+        final allocTotal = ledgerRows
+            .where((r) => r['transaction_source'] == 'receipt_allocation')
+            .fold<double>(0.0, (sum, r) => sum + ((r['amount'] as num?)?.toDouble() ?? 0.0));
+        if (totalAmount < allocTotal) {
+          throw Exception(
+            'Receipt total ($totalAmount) cannot be less than allocated invoices total ($allocTotal).',
+          );
+        }
+      }
+
+      await _client.from('receipts').update(updateData).eq('id', id);
+
       final ledgerBaseUpdate = <String, dynamic>{
         'remarks': remarks,
         'payment_method': paymentMethod,
@@ -192,12 +161,13 @@ class ReceiptRemoteDatasource {
         ledgerBaseUpdate['party_id'] = clientId;
       }
 
-      final ledgerRows = existingLedger as List;
       if (ledgerRows.isEmpty) {
-        if (totalAmount != null && clientId != null) {
+        if (totalAmount != null) {
+          final resolvedClientId = clientId ??
+              ((await _client.from('receipts').select('client_id').eq('id', id).single())['client_id'] as int);
           await _client.from('ledger').insert({
             'party_type': 'client',
-            'party_id': clientId,
+            'party_id': resolvedClientId,
             'entry_type': 'credit',
             'amount': totalAmount,
             'payment_method': paymentMethod,
@@ -207,7 +177,8 @@ class ReceiptRemoteDatasource {
             'remarks': remarks,
           });
         }
-      } else if (ledgerRows.length == 1) {
+      } else if (ledgerRows.length == 1 &&
+          ledgerRows.first['transaction_source'] != 'receipt_allocation') {
         final updateMap = Map<String, dynamic>.from(ledgerBaseUpdate);
         if (totalAmount != null) {
           updateMap['amount'] = totalAmount;
@@ -239,10 +210,12 @@ class ReceiptRemoteDatasource {
             } else {
               await _client.from('ledger').delete().eq('id', advanceRow['id']);
             }
-          } else if (advanceAmount > 0 && clientId != null) {
+          } else if (advanceAmount > 0) {
+            final resolvedClientId = clientId ??
+                ((await _client.from('receipts').select('client_id').eq('id', id).single())['client_id'] as int);
             await _client.from('ledger').insert({
               'party_type': 'client',
-              'party_id': clientId,
+              'party_id': resolvedClientId,
               'entry_type': 'credit',
               'amount': advanceAmount,
               'payment_method': paymentMethod,

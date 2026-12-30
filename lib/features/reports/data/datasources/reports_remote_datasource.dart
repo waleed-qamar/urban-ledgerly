@@ -123,36 +123,62 @@ class ReportsRemoteDatasource {
     return List<Map<String, dynamic>>.from(response as List);
   }
 
-  /// Fetch accounts and transactions to calculate cash in hand as of [upToDate]
+  /// Fetch all liquid monetary balances (cash in hand, petty cash, bank accounts) as of [upToDate]
   Future<double> fetchCashInHandAsOf(DateTime upToDate) async {
-    // 1. Get initial balances from accounts
+    // 1. Fetch all accounts (cash, petty cash, bank)
     final accounts = await _client
         .from('accounts')
-        .select('id, initial_balance, is_active')
-        .eq('is_active', true);
+        .select('id, initial_balance, is_active');
 
-    double total = 0.0;
+    final activeAccountIds = <int>{};
+    final Map<int, double> initialBalances = {};
     for (final acc in accounts as List) {
-      total += ((acc['initial_balance'] as num?)?.toDouble() ?? 0.0);
-    }
-
-    // 2. Add net credit - debit up to [upToDate]
-    final txs = await _client
-        .from('account_transactions')
-        .select('amount, transaction_type, transaction_date')
-        .lte('transaction_date', upToDate.toIso8601String());
-
-    for (final tx in txs as List) {
-      final amt = ((tx['amount'] as num?)?.toDouble() ?? 0.0);
-      final type = tx['transaction_type'] as String?;
-      if (type == 'credit') {
-        total += amt;
-      } else if (type == 'debit') {
-        total -= amt;
+      if (acc['is_active'] != false) {
+        final id = (acc['id'] as num).toInt();
+        activeAccountIds.add(id);
+        initialBalances[id] = ((acc['initial_balance'] as num?)?.toDouble() ?? 0.0);
       }
     }
 
-    return total;
+    if (activeAccountIds.isEmpty) return 0.0;
+
+    // 2. Fetch all transactions up to upToDate across all cash/bank accounts
+    final txs = await _client
+        .from('account_transactions')
+        .select('account_id, amount, transaction_type, reference_type, transaction_date')
+        .lte('transaction_date', upToDate.toIso8601String());
+
+    final Set<int> accountsWithOpeningTx = {};
+    double txNetTotal = 0.0;
+
+    for (final tx in txs as List) {
+      final accId = (tx['account_id'] as num?)?.toInt();
+      if (accId == null || !activeAccountIds.contains(accId)) continue;
+
+      final amt = ((tx['amount'] as num?)?.toDouble() ?? 0.0);
+      final type = tx['transaction_type'] as String?;
+      final refType = tx['reference_type'] as String?;
+
+      if (refType == 'opening_balance' || refType == 'initial_balance') {
+        accountsWithOpeningTx.add(accId);
+      }
+
+      if (type == 'credit') {
+        txNetTotal += amt;
+      } else if (type == 'debit') {
+        txNetTotal -= amt;
+      }
+    }
+
+    // Add standalone initial balance only if not already recorded as an opening transaction
+    double standaloneInit = 0.0;
+    initialBalances.forEach((accId, initAmt) {
+      if (!accountsWithOpeningTx.contains(accId) && initAmt > 0) {
+        standaloneInit += initAmt;
+      }
+    });
+
+    return txNetTotal + standaloneInit;
   }
 
   /// Fetch expenses joined with expense_heads in date range

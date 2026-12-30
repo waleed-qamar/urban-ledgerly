@@ -106,43 +106,21 @@ class InvoiceRemoteDatasource {
   }
 
   Future<void> updateInvoiceStatus(int id, String status, {DateTime? dispatchDate}) async {
-    final payload = <String, dynamic>{'status': status};
     if (status == 'dispatched') {
-      payload['dispatched_at'] = (dispatchDate ?? DateTime.now()).toIso8601String();
+      await _client
+          .from('invoices')
+          .update({
+            'status': status,
+            'dispatched_at': (dispatchDate ?? DateTime.now()).toIso8601String(),
+          })
+          .eq('id', id);
     } else {
-      payload['dispatched_at'] = null;
+      await _client.rpc('reverse_invoice_dispatch', params: {'p_invoice_id': id});
     }
-    await _client.from('invoices').update(payload).eq('id', id);
   }
 
   Future<void> deleteInvoice(int id) async {
-    // Restore invoiced_quantity on order_items before deleting invoice items
-    final invoiceItems = await _client
-        .from('invoice_items')
-        .select('order_item_id, quantity')
-        .eq('invoice_id', id);
-
-    for (final item in (invoiceItems as List)) {
-      final orderItemId = item['order_item_id'];
-      final qty = (item['quantity'] as num?)?.toInt() ?? 0;
-      if (orderItemId != null && qty > 0) {
-        final current = await _client
-            .from('order_items')
-            .select('invoiced_quantity')
-            .eq('id', orderItemId)
-            .maybeSingle();
-        final currentQty = (current?['invoiced_quantity'] as num?)?.toInt() ?? 0;
-        final newQty = (currentQty - qty).clamp(0, 999999);
-        await _client
-            .from('order_items')
-            .update({'invoiced_quantity': newQty})
-            .eq('id', orderItemId);
-      }
-    }
-
-    // Delete invoice items then invoice
-    await _client.from('invoice_items').delete().eq('invoice_id', id);
-    await _client.from('invoices').delete().eq('id', id);
+    await _client.rpc('delete_invoice', params: {'p_invoice_id': id});
   }
 
   /// Always does a fresh DB query — never relies on cached provider data.

@@ -8,39 +8,16 @@ class AccountLedgerRemoteDatasource {
   AccountLedgerRemoteDatasource(this._client);
 
   Future<List<AccountEntity>> getAllAccounts() async {
-    // Fetch all accounts and calculate their current balances
+    // Accounts.current_balance is maintained automatically by trg_sync_account_balance
     final accountsResponse = await _client
         .from('accounts')
         .select()
-        .eq('is_active', true);
+        .eq('is_active', true)
+        .order('id', ascending: true);
 
-    List<AccountEntity> accounts = [];
-
-    for (var row in accountsResponse) {
-      final accountId = row['id'];
-
-      // Compute balance from account_transactions
-      final txResponse = await _client
-          .from('account_transactions')
-          .select('amount, transaction_type')
-          .eq('account_id', accountId);
-
-      double balance = 0.0;
-      for (var tx in txResponse) {
-        final amount = (tx['amount'] as num).toDouble();
-        if (tx['transaction_type'] == 'credit') {
-          balance += amount; // Money in
-        } else {
-          balance -= amount; // Money out
-        }
-      }
-
-      var normalized = _normalizeAccountRow(row);
-      normalized['current_balance'] = balance;
-      accounts.add(AccountEntity.fromJson(normalized));
-    }
-
-    return accounts;
+    return (accountsResponse as List)
+        .map((row) => AccountEntity.fromJson(_normalizeAccountRow(row)))
+        .toList();
   }
 
   Future<AccountEntity> getAccountById(int accountId) async {
@@ -50,24 +27,7 @@ class AccountLedgerRemoteDatasource {
         .eq('id', accountId)
         .single();
 
-    final txResponse = await _client
-        .from('account_transactions')
-        .select('amount, transaction_type')
-        .eq('account_id', accountId);
-
-    double balance = 0.0;
-    for (var tx in txResponse) {
-      final amount = (tx['amount'] as num).toDouble();
-      if (tx['transaction_type'] == 'credit') {
-        balance += amount;
-      } else {
-        balance -= amount;
-      }
-    }
-
-    var normalized = _normalizeAccountRow(row);
-    normalized['current_balance'] = balance;
-    return AccountEntity.fromJson(normalized);
+    return AccountEntity.fromJson(_normalizeAccountRow(row));
   }
 
   Future<List<AccountTransactionEntity>> getAccountTransactions(
@@ -77,10 +37,8 @@ class AccountLedgerRemoteDatasource {
         .from('account_transactions')
         .select()
         .eq('account_id', accountId)
-        .order(
-          'transaction_date',
-          ascending: true,
-        ); // Ascending to calculate running balance
+        .order('transaction_date', ascending: true)
+        .order('id', ascending: true); // Deterministic tie-breaker for running balance
 
     List<AccountTransactionEntity> transactions = [];
     double runningBalance = 0.0;
@@ -275,43 +233,16 @@ class AccountLedgerRemoteDatasource {
     DateTime? date,
   }) async {
     try {
-      // First, create the transfer record in account_transfers table
-      final transferResponse = await _client
-          .from('account_transfers')
-          .insert({
-            'from_account_id': fromAccountId,
-            'to_account_id': toAccountId,
-            'amount': amount,
-            'description': description,
-            if (date != null) 'transfer_date': date.toIso8601String(),
-          })
-          .select()
-          .single();
-
-      final transferId = transferResponse['id'] as int;
-
-      await _client.from('account_transactions').insert({
-        'account_id': fromAccountId,
-        'amount': amount,
-        'transaction_type': 'debit',
-        'reference_type': 'transfer',
-        'reference_id': transferId,
-        'description': 'Transfer to another account: $description',
-        'transfer_id': transferId,
-        if (date != null) 'transaction_date': date.toIso8601String(),
-      });
-
-      // Create credit transaction in destination account
-      await _client.from('account_transactions').insert({
-        'account_id': toAccountId,
-        'amount': amount,
-        'transaction_type': 'credit',
-        'reference_type': 'transfer',
-        'reference_id': transferId,
-        'description': 'Transfer from another account: $description',
-        'transfer_id': transferId,
-        if (date != null) 'transaction_date': date.toIso8601String(),
-      });
+      await _client.rpc(
+        'transfer_between_accounts',
+        params: {
+          'p_from_account_id': fromAccountId,
+          'p_to_account_id': toAccountId,
+          'p_amount': amount,
+          'p_description': description,
+          'p_date': (date ?? DateTime.now()).toIso8601String(),
+        },
+      );
     } catch (e) {
       throw Exception('Failed to transfer between accounts: $e');
     }
@@ -339,40 +270,17 @@ class AccountLedgerRemoteDatasource {
     required DateTime date,
   }) async {
     try {
-      // 1. Update transfer record
-      await _client.from('account_transfers').update({
-        'from_account_id': fromAccountId,
-        'to_account_id': toAccountId,
-        'amount': amount,
-        'description': description,
-        'transfer_date': date.toIso8601String(),
-      }).eq('id', transferId);
-
-      // 2. Update debit transaction
-      await _client
-          .from('account_transactions')
-          .update({
-            'account_id': fromAccountId,
-            'amount': amount,
-            'description': 'Transfer to another account: $description',
-            'transaction_date': date.toIso8601String(),
-          })
-          .eq('reference_type', 'transfer')
-          .eq('reference_id', transferId)
-          .eq('transaction_type', 'debit');
-
-      // 3. Update credit transaction
-      await _client
-          .from('account_transactions')
-          .update({
-            'account_id': toAccountId,
-            'amount': amount,
-            'description': 'Transfer from another account: $description',
-            'transaction_date': date.toIso8601String(),
-          })
-          .eq('reference_type', 'transfer')
-          .eq('reference_id', transferId)
-          .eq('transaction_type', 'credit');
+      await _client.rpc(
+        'update_transfer',
+        params: {
+          'p_transfer_id': transferId,
+          'p_from_account_id': fromAccountId,
+          'p_to_account_id': toAccountId,
+          'p_amount': amount,
+          'p_description': description,
+          'p_date': date.toIso8601String(),
+        },
+      );
     } catch (e) {
       throw Exception('Failed to update transfer: $e');
     }

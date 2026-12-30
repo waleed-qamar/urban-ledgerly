@@ -317,6 +317,11 @@ class _InvoicesDashboardState extends ConsumerState<InvoicesDashboard> {
     try {
       await ref.read(deleteInvoiceProvider(invoice.id!).future);
       ref.invalidate(getAllInvoicesProvider);
+      ref.invalidate(getAllEntriesProvider);
+      ref.invalidate(getEntriesByPartyProvider);
+      ref.invalidate(getBalanceProvider);
+      ref.invalidate(getAllClientsProvider);
+      ref.invalidate(getAllProductsProvider);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -536,10 +541,14 @@ class _InvoicesDashboardState extends ConsumerState<InvoicesDashboard> {
         // Book the client receivable when the invoice is actually dispatched.
         // This keeps the ledger aligned with the invoice lifecycle and avoids
         // charging the customer before dispatch.
+        if (invoice.clientId == null || invoice.clientId! <= 0) {
+          throw Exception('Cannot book ledger entry: invoice has no valid client ID.');
+        }
+
         final existingClientLedgerEntries = await ref.read(
           getEntriesByPartyProvider(
             partyType: PartyType.client,
-            partyId: invoice.clientId ?? 0,
+            partyId: invoice.clientId!,
           ).future,
         );
 
@@ -549,29 +558,41 @@ class _InvoicesDashboardState extends ConsumerState<InvoicesDashboard> {
         });
 
         if (!alreadyBooked) {
-          await ref.read(
-            addEntryProvider(
-              LedgerEntity(
-                id: 0,
-                partyType: PartyType.client,
-                partyId: invoice.clientId ?? 0,
-                invoiceNumber: invoice.invoiceNumber,
-                entryType: EntryType.debit,
-                amount: invoice.grandTotal,
-                paymentMethod: null,
-                entryDate: dispatchDate,
-                transactionSource: 'invoice',
-                referenceId: 'invoice:${invoice.id}',
-                remarks:
-                    'auto entry against dispatched invoice ${invoice.invoiceNumber}',
-                createdAt: DateTime.now(),
-              ),
-            ).future,
-          );
+          try {
+            await ref.read(
+              addEntryProvider(
+                LedgerEntity(
+                  id: 0,
+                  partyType: PartyType.client,
+                  partyId: invoice.clientId!,
+                  invoiceNumber: invoice.invoiceNumber,
+                  entryType: EntryType.debit,
+                  amount: invoice.grandTotal,
+                  paymentMethod: null,
+                  entryDate: dispatchDate,
+                  transactionSource: 'invoice',
+                  referenceId: 'invoice:${invoice.id}',
+                  remarks:
+                      'auto entry against dispatched invoice ${invoice.invoiceNumber}',
+                  createdAt: DateTime.now(),
+                ),
+              ).future,
+            );
+          } catch (e) {
+            final err = e.toString();
+            if (!err.contains('23505') && !err.contains('duplicate key')) {
+              rethrow;
+            }
+          }
         }
       }
 
       ref.invalidate(getAllInvoicesProvider);
+      ref.invalidate(getAllEntriesProvider);
+      ref.invalidate(getEntriesByPartyProvider);
+      ref.invalidate(getBalanceProvider);
+      ref.invalidate(getAllClientsProvider);
+      ref.invalidate(getAllProductsProvider);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

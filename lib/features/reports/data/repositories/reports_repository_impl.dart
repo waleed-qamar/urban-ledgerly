@@ -441,6 +441,17 @@ class ReportsRepositoryImpl implements ReportsRepository {
       if (qty > 0 && productPrices.containsKey(id)) prodClosing += qty * productPrices[id]!;
     });
 
+    // In monthly closing report, multiply finished product in stock with 1.6
+    prodOpening = prodOpening * 1.6;
+    prodClosing = prodClosing * 1.6;
+
+    // Fetch in-period sales for the monthly closing report
+    final invoices = await _datasource.fetchInvoices(range.startDate, range.endDate);
+    double monthlySale = 0.0;
+    for (final inv in invoices) {
+      monthlySale += ((inv['grand_total'] as num?)?.toDouble() ?? 0.0);
+    }
+
     // 2. Recoverable (Client Balances from Ledger) & Payables (Vendor Balances)
     final ledgerEntries = await _datasource.fetchLedgerEntriesUpTo(range.endDate);
 
@@ -492,9 +503,9 @@ class ReportsRepositoryImpl implements ReportsRepository {
     final cashInHandOpening = await _datasource.fetchCashInHandAsOf(range.startDate);
     final cashInHandClosing = await _datasource.fetchCashInHandAsOf(range.endDate);
 
-    // 4. Balance = Raw Stock (+) + Finish Product (+) + Recoverable (+) + Cash (+) - Payables (-)
+    // 4. Balance = Raw Stock (+) + Finish Product (x1.6) (+) + Sale (+) + Recoverable (+) + Cash (+) - Payables (-)
     final balanceOpening = rawOpening + prodOpening + recoverableOpening + cashInHandOpening - payablesOpening;
-    final balanceClosing = rawClosing + prodClosing + recoverableClosing + cashInHandClosing - payablesClosing;
+    final balanceClosing = rawClosing + prodClosing + monthlySale + recoverableClosing + cashInHandClosing - payablesClosing;
 
     // 5. Domestic & Production Expenditure
     final domesticExp = expModel.domestic.totalAmount;
@@ -510,6 +521,7 @@ class ReportsRepositoryImpl implements ReportsRepository {
       rawStockClosing: rawClosing,
       finishProductOpening: prodOpening,
       finishProductClosing: prodClosing,
+      monthlySale: monthlySale,
       recoverableOpening: recoverableOpening,
       recoverableClosing: recoverableClosing,
       cashInHandOpening: cashInHandOpening,

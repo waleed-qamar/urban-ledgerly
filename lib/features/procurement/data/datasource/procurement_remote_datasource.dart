@@ -50,6 +50,7 @@ class ProcurementRemoteDatasource {
           .single();
 
       final createdId = inserted['id'] as int;
+      int? createdExpenseId;
 
       try {
         // 1) Insert procurement items
@@ -145,10 +146,10 @@ class ProcurementRemoteDatasource {
             'remarks': 'Auto rent from procurement #$createdId',
           }).select().single();
 
-          final expenseId = expenseInserted['id'] as int;
+          createdExpenseId = expenseInserted['id'] as int;
 
           await _client.from('procurements').update({
-            'rent_expense_id': expenseId,
+            'rent_expense_id': createdExpenseId,
           }).eq('id', createdId);
 
           await _client.from('account_transactions').insert({
@@ -156,14 +157,32 @@ class ProcurementRemoteDatasource {
             'transaction_type': 'debit',
             'amount': procurement.rentAmount,
             'reference_type': 'expense',
-            'reference_id': createdId,
+            'reference_id': createdExpenseId,
             'transaction_date': _parseDate(procurement.procurementDate).toIso8601String(),
             'description': 'Auto rent from procurement #$createdId',
           });
         }
       } catch (_) {
-        // Keep data consistent: if side-effects fail, remove procurement row.
+        // Best-effort rollback of all side effects on failure.
+        await _client
+            .from('inventory_transactions')
+            .delete()
+            .eq('reference_type', 'PROCUREMENT')
+            .eq('reference_id', createdId);
+        await _client
+            .from('ledger')
+            .delete()
+            .inFilter('transaction_source', ['procurement', 'procurement_brokerage'])
+            .eq('reference_id', createdId.toString());
         await _client.from('procurements').delete().eq('id', createdId);
+        if (createdExpenseId != null) {
+          await _client
+              .from('account_transactions')
+              .delete()
+              .eq('reference_type', 'expense')
+              .eq('reference_id', createdExpenseId);
+          await _client.from('expenses').delete().eq('id', createdExpenseId);
+        }
         rethrow;
       }
     });
@@ -233,13 +252,7 @@ class ProcurementRemoteDatasource {
         });
       }
 
-      // 5) Update vendor ledger entry: delete old one and insert updated one
-      await _client
-          .from('ledger')
-          .delete()
-          .eq('transaction_source', 'procurement')
-          .eq('reference_id', procurementId.toString());
-
+      // 5) Update vendor ledger entry in place (check-then-upsert)
       final materialInfo = await _fetchMaterialInfo(procurement.items);
       final vendorRemarks = _formatProcurementVendorRemarks(
         procurementId: procurementId,
@@ -248,7 +261,15 @@ class ProcurementRemoteDatasource {
         notes: procurement.notes,
       );
 
-      await _client.from('ledger').insert({
+      final existingVendorLedger = await _client
+          .from('ledger')
+          .select('id')
+          .eq('party_type', 'vendor')
+          .eq('transaction_source', 'procurement')
+          .eq('reference_id', procurementId.toString())
+          .maybeSingle();
+
+      final vendorLedgerData = {
         'party_type': 'vendor',
         'party_id': procurement.vendorId,
         'invoice_number': 'PRC-$procurementId',
@@ -258,15 +279,28 @@ class ProcurementRemoteDatasource {
         'transaction_source': 'procurement',
         'reference_id': procurementId.toString(),
         'remarks': vendorRemarks,
-        'created_at': DateTime.now().toIso8601String(),
-      });
+      };
 
-      // 6) Update broker ledger entry
-      await _client
+      if (existingVendorLedger != null) {
+        await _client
+            .from('ledger')
+            .update(vendorLedgerData)
+            .eq('id', existingVendorLedger['id']);
+      } else {
+        await _client.from('ledger').insert({
+          ...vendorLedgerData,
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      }
+
+      // 6) Update broker ledger entry in place (or delete if broker removed)
+      final existingBrokerLedger = await _client
           .from('ledger')
-          .delete()
+          .select('id')
+          .eq('party_type', 'vendor')
           .eq('transaction_source', 'procurement_brokerage')
-          .eq('reference_id', procurementId.toString());
+          .eq('reference_id', procurementId.toString())
+          .maybeSingle();
 
       if (procurement.brokerId != null && procurement.brokeragePrice > 0) {
         final totalQty = procurement.items.fold<int>(0, (sum, i) => sum + i.quantity);
@@ -280,7 +314,7 @@ class ProcurementRemoteDatasource {
           materialInfo: materialInfo,
         );
 
-        await _client.from('ledger').insert({
+        final brokerLedgerData = {
           'party_type': 'vendor',
           'party_id': procurement.brokerId,
           'invoice_number': 'PRC-BRK-$procurementId',
@@ -290,89 +324,145 @@ class ProcurementRemoteDatasource {
           'transaction_source': 'procurement_brokerage',
           'reference_id': procurementId.toString(),
           'remarks': brokerRemarks,
-          'created_at': DateTime.now().toIso8601String(),
-        });
-      }
+        };
 
-      // 7) Handle Rent Expense Updates
-      // First delete existing rent transactions
-      await _client
-          .from('account_transactions')
-          .delete()
-          .eq('reference_type', 'expense')
-          .eq('reference_id', procurementId);
-
-      if (procurement.rentExpenseId != null) {
+        if (existingBrokerLedger != null) {
+          await _client
+              .from('ledger')
+              .update(brokerLedgerData)
+              .eq('id', existingBrokerLedger['id']);
+        } else {
+          await _client.from('ledger').insert({
+            ...brokerLedgerData,
+            'created_at': DateTime.now().toIso8601String(),
+          });
+        }
+      } else if (existingBrokerLedger != null) {
         await _client
-            .from('expenses')
+            .from('ledger')
             .delete()
-            .eq('id', procurement.rentExpenseId!);
+            .eq('id', existingBrokerLedger['id']);
       }
 
-      // Then insert new if applicable
+      // 7) Handle Rent Expense Updates using rentExpenseId (never procurementId)
+      final existingRentExpenseId = procurement.rentExpenseId;
+      final rentDate = _parseDate(procurement.procurementDate).toIso8601String();
+      final rentRemarks = 'Auto rent from procurement #$procurementId';
+
       if (procurement.rentAmount > 0 && procurement.rentExpenseHeadId != null) {
-        final expenseInserted = await _client.from('expenses').insert({
-          'expense_head_id': procurement.rentExpenseHeadId,
-          'amount': procurement.rentAmount,
-          'date': _parseDate(procurement.procurementDate).toIso8601String(),
-          'remarks': 'Auto rent from procurement #$procurementId',
-        }).select().single();
+        if (existingRentExpenseId != null) {
+          await _client.rpc(
+            'update_expense',
+            params: {
+              'p_expense_id': existingRentExpenseId,
+              'p_expense_head_id': procurement.rentExpenseHeadId,
+              'p_amount': procurement.rentAmount,
+              'p_remarks': rentRemarks,
+              'p_date': rentDate,
+            },
+          );
 
-        final expenseId = expenseInserted['id'] as int;
+          // Ensure account_transactions row exists (backfill if missing)
+          final existingRentTx = await _client
+              .from('account_transactions')
+              .select('id')
+              .eq('reference_type', 'expense')
+              .eq('reference_id', existingRentExpenseId)
+              .maybeSingle();
 
-        await _client.from('procurements').update({
-          'rent_expense_id': expenseId,
-        }).eq('id', procurementId);
+          if (existingRentTx == null) {
+            await _client.from('account_transactions').insert({
+              'account_id': 1,
+              'transaction_type': 'debit',
+              'amount': procurement.rentAmount,
+              'reference_type': 'expense',
+              'reference_id': existingRentExpenseId,
+              'transaction_date': rentDate,
+              'description': rentRemarks,
+            });
+          }
+        } else {
+          final expenseInserted = await _client.from('expenses').insert({
+            'expense_head_id': procurement.rentExpenseHeadId,
+            'amount': procurement.rentAmount,
+            'date': rentDate,
+            'remarks': rentRemarks,
+          }).select().single();
 
-        await _client.from('account_transactions').insert({
-          'account_id': 1,
-          'transaction_type': 'debit',
-          'amount': procurement.rentAmount,
-          'reference_type': 'expense',
-          'reference_id': procurementId,
-          'transaction_date': _parseDate(procurement.procurementDate).toIso8601String(),
-          'description': 'Auto rent from procurement #$procurementId',
-        });
+          final expenseId = expenseInserted['id'] as int;
+
+          await _client.from('procurements').update({
+            'rent_expense_id': expenseId,
+          }).eq('id', procurementId);
+
+          await _client.from('account_transactions').insert({
+            'account_id': 1,
+            'transaction_type': 'debit',
+            'amount': procurement.rentAmount,
+            'reference_type': 'expense',
+            'reference_id': expenseId,
+            'transaction_date': rentDate,
+            'description': rentRemarks,
+          });
+        }
       } else {
-        // if no rent, ensure we clear the rent_expense_id from the DB
         await _client.from('procurements').update({
           'rent_expense_id': null,
         }).eq('id', procurementId);
+
+        if (existingRentExpenseId != null) {
+          await _client
+              .from('account_transactions')
+              .delete()
+              .eq('reference_type', 'expense')
+              .eq('reference_id', existingRentExpenseId);
+
+          await _client
+              .from('expenses')
+              .delete()
+              .eq('id', existingRentExpenseId);
+        }
       }
     });
   }
 
   Future<void> deleteProcurement(int id) async {
     await supabaseSafeCall(() async {
-      // 1) Delete inventory transactions
+      // 1) Fetch linked rent expense ID before deleting procurement
+      final procResponse = await _client
+          .from('procurements')
+          .select('rent_expense_id')
+          .eq('id', id)
+          .maybeSingle();
+      final rentExpenseId = procResponse?['rent_expense_id'] as int?;
+
+      // 2) Delete inventory transactions
       await _client
           .from('inventory_transactions')
           .delete()
           .eq('reference_type', 'PROCUREMENT')
           .eq('reference_id', id);
 
-      // 2) Delete ledger entries (vendor and broker)
+      // 3) Delete ledger entries (vendor and broker)
       await _client
           .from('ledger')
           .delete()
+          .eq('party_type', 'vendor')
           .inFilter('transaction_source', ['procurement', 'procurement_brokerage'])
           .eq('reference_id', id.toString());
 
-      // 3) Delete procurement itself (cascades to procurement_items)
-      // Note: First fetch it to see if there is an expense to delete
-      final procResponse = await _client.from('procurements').select('rent_expense_id').eq('id', id).maybeSingle();
-      
+      // 4) Delete procurement itself (cascades to procurement_items)
       await _client.from('procurements').delete().eq('id', id);
 
-      // 4) Delete rent account transaction and expense
-      await _client
-          .from('account_transactions')
-          .delete()
-          .eq('reference_type', 'expense')
-          .eq('reference_id', id);
-          
-      if (procResponse != null && procResponse['rent_expense_id'] != null) {
-        await _client.from('expenses').delete().eq('id', procResponse['rent_expense_id'] as int);
+      // 5) Delete rent account transaction and expense using rentExpenseId
+      if (rentExpenseId != null) {
+        await _client
+            .from('account_transactions')
+            .delete()
+            .eq('reference_type', 'expense')
+            .eq('reference_id', rentExpenseId);
+
+        await _client.from('expenses').delete().eq('id', rentExpenseId);
       }
     });
   }

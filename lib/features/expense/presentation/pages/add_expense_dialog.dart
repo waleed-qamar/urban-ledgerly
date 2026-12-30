@@ -102,6 +102,7 @@ class _AddExpenseDialogState extends ConsumerState<AddExpenseDialog> {
         ref.invalidate(recentExpensesProvider);
         ref.invalidate(monthlyInsightsProvider);
         ref.invalidate(filteredLedgerProvider);
+        ref.invalidate(getAllAccountsProvider);
       }
 
       if (mounted) Navigator.of(context).pop();

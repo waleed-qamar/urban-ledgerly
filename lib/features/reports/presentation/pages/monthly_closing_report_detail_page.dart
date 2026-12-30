@@ -181,6 +181,7 @@ class MonthlyClosingReportDetailPage extends ConsumerWidget {
                                         const labels = [
                                           'Raw',
                                           'Finish',
+                                          'Sale',
                                           'Recov',
                                           'Cash',
                                           'Payables',
@@ -225,13 +226,14 @@ class MonthlyClosingReportDetailPage extends ConsumerWidget {
                                       data.rawStockClosing),
                                   _makeGroup(1, data.finishProductOpening,
                                       data.finishProductClosing),
-                                  _makeGroup(2, data.recoverableOpening,
+                                  _makeGroup(2, 0, data.monthlySale),
+                                  _makeGroup(3, data.recoverableOpening,
                                       data.recoverableClosing),
-                                  _makeGroup(3, data.cashInHandOpening,
+                                  _makeGroup(4, data.cashInHandOpening,
                                       data.cashInHandClosing),
-                                  _makeGroup(4, data.payablesOpening,
+                                  _makeGroup(5, data.payablesOpening,
                                       data.payablesClosing),
-                                  _makeGroup(5, data.balanceOpening,
+                                  _makeGroup(6, data.balanceOpening,
                                       data.balanceClosing),
                                 ],
                               ),
@@ -311,10 +313,18 @@ class MonthlyClosingReportDetailPage extends ConsumerWidget {
                               ),
                               // Finish Product (+) - Light Green Row
                               _buildTableRow(
-                                'Finish Product (+)',
+                                'Finish Product (× 1.6) (+)',
                                 currencyFmt.format(data.finishProductOpening),
                                 currencyFmt.format(data.finishProductClosing),
                                 backgroundColor: const Color(0xFFE8F5E9),
+                              ),
+                              // Sale (+) - Blue Row
+                              _buildTableRow(
+                                'Sale (+)',
+                                '-',
+                                currencyFmt.format(data.monthlySale),
+                                backgroundColor: const Color(0xFFE3F2FD),
+                                isBold: true,
                               ),
                               // Recoverable (+)
                               _buildTableRow(

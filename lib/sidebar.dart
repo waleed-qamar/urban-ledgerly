@@ -7,6 +7,7 @@ import 'package:ledgerly/features/employee/presentation/pages/operator_dashboard
 import 'package:ledgerly/features/employee/presentation/pages/users_dashboard.dart';
 import 'package:ledgerly/features/payroll/presentation/pages/payroll_dashboard.dart';
 import 'package:ledgerly/features/orders/presentation/pages/order_dashboard.dart';
+import 'package:ledgerly/features/quotations/presentation/pages/quotation_dashboard.dart';
 import 'package:ledgerly/features/procurement/presentation/pages/procurement_dashboard.dart';
 import 'package:ledgerly/features/products/presentation/pages/product_dashboard.dart';
 import 'package:ledgerly/features/raw_material/presentation/pages/raw_material_dashboard.dart';
@@ -64,6 +65,7 @@ class _MainLayoutState extends ConsumerState<MainLayout>
     final showAccounts = ref.watch(hasPermissionProvider('accounts.read'));
     final showLedger = ref.watch(hasPermissionProvider('ledger.read'));
     final showOrders = ref.watch(hasPermissionProvider('orders.read'));
+    final showQuotations = ref.watch(hasPermissionProvider('quotations.read'));
     final showReceipts = ref.watch(hasPermissionProvider('receipts.read'));
     final showClients = ref.watch(hasPermissionProvider('clients.read'));
     final showVendors = ref.watch(hasPermissionProvider('vendors.read'));
@@ -137,6 +139,15 @@ class _MainLayoutState extends ConsumerState<MainLayout>
             label: Text('Orders'),
           ),
           const OrderDashboard(),
+        ),
+      if (showQuotations)
+        (
+          const NavigationRailDestination(
+            icon: Icon(Icons.request_quote_outlined),
+            selectedIcon: Icon(Icons.request_quote),
+            label: Text('Quotations'),
+          ),
+          const QuotationDashboard(),
         ),
       if (showReceipts)
         (
